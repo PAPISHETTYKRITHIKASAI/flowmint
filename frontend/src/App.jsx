@@ -1,19 +1,66 @@
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import './App.css'
 
 function App() {
   const [showForm, setShowForm] = useState(false)
+
+  // Save and retrieve the user's name
+  const [userName, setUserName] = useState(() => {
+  return localStorage.getItem('flowmintUserName_v2') || ''
+})
+
+  const [nameInput, setNameInput] = useState('')
+
+  // Tasks
   const [tasks, setTasks] = useState([])
+
+  // Falling flowers for the first 10 seconds
+  const [showFlowers, setShowFlowers] = useState(true)
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShowFlowers(false)
+    }, 10000)
+
+    return () => clearTimeout(timer)
+  }, [])
+
+  // Save the name whenever it changes
+  useEffect(() => {
+  if (userName.trim()) {
+    localStorage.setItem('flowmintUserName_v2', userName.trim())
+  }
+}, [userName])
+
+  // Fetch tasks from Flask backend
+  useEffect(() => {
+    const fetchTasks = async () => {
+      try {
+        const response = await fetch('/tasks')
+
+        if (!response.ok) {
+          throw new Error('Failed to fetch tasks')
+        }
+
+        const data = await response.json()
+        setTasks(data)
+      } catch (error) {
+        console.error('Error fetching tasks:', error)
+      }
+    }
+
+    fetchTasks()
+  }, [])
+
   const [editingTaskId, setEditingTaskId] = useState(null)
 
-  // Search, filter and sorting states
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
   const [priorityFilter, setPriorityFilter] = useState('All')
   const [sortOption, setSortOption] = useState('recent')
+  const [activeView, setActiveView] = useState('Dashboard')
 
-  // Calendar states
   const [displayedMonth, setDisplayedMonth] = useState(new Date())
   const [selectedDate, setSelectedDate] = useState(null)
 
@@ -24,25 +71,77 @@ function App() {
     priority: 'Medium'
   })
 
-  // Format a date as YYYY-MM-DD
+  // First-time welcome screen
+  if (!userName.trim()) {
+    return (
+      <div className="name-welcome-screen">
+        {showFlowers && (
+          <div className="flower-shower">
+            {Array.from({ length: 20 }, (_, i) => (
+              <span
+                key={i}
+                className="falling-flower"
+                style={{
+                  left: `${(i * 47) % 100}%`,
+                  animationDelay: `${(i % 10) * 0.35}s`,
+                  animationDuration: `${4 + (i % 4)}s`
+                }}
+              >
+                {i % 2 === 0 ? '✿' : '❀'}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="name-welcome-card">
+          <span className="name-flower">✿</span>
+          <p className="eyebrow">WELCOME TO FLOWMINT</p>
+
+          <h1>Let's make this space yours!</h1>
+
+          <p>What should we call you?</p>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+
+              if (nameInput.trim()) {
+                setUserName(nameInput.trim())
+              }
+            }}
+          >
+            <input
+              type="text"
+              placeholder="Enter your name..."
+              value={nameInput}
+              onChange={(e) => setNameInput(e.target.value)}
+              required
+            />
+
+            <button type="submit" className="add-task-btn">
+              Let's get started →
+            </button>
+          </form>
+
+          <span className="name-welcome-footer">
+            Your little space to bloom ♡
+          </span>
+        </div>
+      </div>
+    )
+  }
+
   const formatDateKey = (year, month, day) => {
     const mm = String(month + 1).padStart(2, '0')
     const dd = String(day).padStart(2, '0')
-
     return `${year}-${mm}-${dd}`
   }
 
-  // Handle form input changes
   const handleChange = (e) => {
     const { name, value } = e.target
-
-    setFormData({
-      ...formData,
-      [name]: value
-    })
+    setFormData({ ...formData, [name]: value })
   }
 
-  // Open form for adding a task
   const handleAddTask = () => {
     setFormData({
       title: '',
@@ -55,7 +154,6 @@ function App() {
     setShowForm(true)
   }
 
-  // Open form for editing a task
   const handleEdit = (task) => {
     setFormData({
       title: task.title,
@@ -66,10 +164,16 @@ function App() {
 
     setEditingTaskId(task.id)
     setShowForm(true)
+
+    setTimeout(() => {
+      document.getElementById('task-form-section')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center'
+      })
+    }, 100)
   }
 
-  // Save or update a task
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
 
     if (!formData.title.trim()) {
@@ -77,28 +181,54 @@ function App() {
       return
     }
 
-    if (editingTaskId !== null) {
-      setTasks(
-        tasks.map((task) =>
-          task.id === editingTaskId
-            ? { ...task, ...formData }
-            : task
-        )
+    try {
+      const existingTask = tasks.find(
+        (task) => task.id === editingTaskId
       )
-    } else {
-      const newTask = {
-        id: Date.now(),
-        ...formData,
-        status: 'Pending'
+
+      const url = editingTaskId !== null
+        ? `/tasks/${editingTaskId}`
+        : '/tasks'
+
+      const method = editingTaskId !== null ? 'PUT' : 'POST'
+
+      const response = await fetch(url, {
+        method: method,
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          ...formData,
+          status: existingTask?.status || 'Pending'
+        })
+      })
+
+      if (!response.ok) {
+        throw new Error('Unable to save task')
       }
 
-      setTasks([...tasks, newTask])
-    }
+      const tasksResponse = await fetch('/tasks')
 
-    handleCancel()
+      if (!tasksResponse.ok) {
+        throw new Error('Unable to refresh tasks')
+      }
+
+      const updatedTasks = await tasksResponse.json()
+      setTasks(updatedTasks)
+
+      handleCancel()
+
+      alert(
+        editingTaskId !== null
+          ? 'Task updated successfully!'
+          : 'Task added successfully!'
+      )
+    } catch (error) {
+      console.error('Error saving task:', error)
+      alert('Something went wrong while saving your task.')
+    }
   }
 
-  // Reset and close the form
   const handleCancel = () => {
     setFormData({
       title: '',
@@ -111,35 +241,83 @@ function App() {
     setShowForm(false)
   }
 
-  // Toggle task status
-  const handleToggleStatus = (taskId) => {
-    setTasks(
-      tasks.map((task) =>
-        task.id === taskId
-          ? {
-              ...task,
-              status:
-                task.status === 'Completed'
-                  ? 'Pending'
-                  : 'Completed'
-            }
-          : task
-      )
-    )
+  const handleToggleStatus = async (taskId) => {
+    const task = tasks.find((task) => task.id === taskId)
+
+    if (!task) return
+
+    const updatedStatus =
+      task.status === 'Completed' ? 'Pending' : 'Completed'
+
+    try {
+      const response = await fetch(`/tasks/${taskId}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          title: task.title,
+          description: task.description,
+          due_date: task.due_date,
+          priority: task.priority,
+          status: updatedStatus
+        })
+      })
+
+      if (!response.ok) {
+        throw new Error('Failed to update task status')
+      }
+
+      const tasksResponse = await fetch('/tasks')
+      const updatedTasks = await tasksResponse.json()
+
+      setTasks(updatedTasks)
+    } catch (error) {
+      console.error('Error updating task:', error)
+      alert('Could not update task status.')
+    }
   }
 
-  // Delete a task
-  const handleDelete = (taskId) => {
+  const handleDelete = async (taskId) => {
     const confirmDelete = window.confirm(
       'Are you sure you want to delete this task?'
     )
 
-    if (confirmDelete) {
-      setTasks(tasks.filter((task) => task.id !== taskId))
+    if (!confirmDelete) return
+
+    try {
+      const response = await fetch(`/tasks/${taskId}`, {
+        method: 'DELETE'
+      })
+
+      if (!response.ok) {
+        throw new Error('Failed to delete task')
+      }
+
+      const tasksResponse = await fetch('/tasks')
+      const updatedTasks = await tasksResponse.json()
+
+      setTasks(updatedTasks)
+    } catch (error) {
+      console.error('Error deleting task:', error)
+      alert('Could not delete task.')
     }
   }
 
-  // Search and filter tasks
+  const totalTasks = tasks.length
+
+  const completedTasks = tasks.filter(
+    (task) => task.status === 'Completed'
+  ).length
+
+  const pendingTasks = tasks.filter(
+    (task) => task.status === 'Pending'
+  ).length
+
+  const completionPercentage = totalTasks === 0
+    ? 0
+    : Math.round((completedTasks / totalTasks) * 100)
+
   const filteredTasks = tasks.filter((task) => {
     const matchesSearch = task.title
       .toLowerCase()
@@ -151,10 +329,17 @@ function App() {
     const matchesPriority =
       priorityFilter === 'All' || task.priority === priorityFilter
 
-    return matchesSearch && matchesStatus && matchesPriority
+    const matchesView =
+      activeView === 'Completed'
+        ? task.status === 'Completed'
+        : true
+
+    return matchesSearch &&
+      matchesStatus &&
+      matchesPriority &&
+      matchesView
   })
 
-  // Sort filtered tasks
   const sortedTasks = [...filteredTasks].sort((a, b) => {
     if (sortOption === 'earliest') {
       if (!a.due_date) return 1
@@ -169,23 +354,13 @@ function App() {
     }
 
     if (sortOption === 'priority') {
-      const priorityOrder = {
-        High: 3,
-        Medium: 2,
-        Low: 1
-      }
-
+      const priorityOrder = { High: 3, Medium: 2, Low: 1 }
       return priorityOrder[b.priority] - priorityOrder[a.priority]
     }
 
-    if (sortOption === 'recent') {
-      return b.id - a.id
-    }
-
-    return 0
+    return b.id - a.id
   })
 
-  // Calendar calculations
   const calendarYear = displayedMonth.getFullYear()
   const calendarMonth = displayedMonth.getMonth()
 
@@ -195,7 +370,6 @@ function App() {
     1
   ).getDay()
 
-  // Convert Sunday-first to Monday-first
   const startingDay = (firstDay + 6) % 7
 
   const daysInMonth = new Date(
@@ -218,81 +392,216 @@ function App() {
   })
 
   const today = new Date()
+
   const todayKey = formatDateKey(
     today.getFullYear(),
     today.getMonth(),
     today.getDate()
   )
 
-  // Find tasks for the selected calendar date
   const selectedDateTasks = selectedDate
     ? tasks.filter((task) => task.due_date === selectedDate)
     : []
 
-  // Move to previous month
-  const previousMonth = () => {
-    setDisplayedMonth(
-      new Date(calendarYear, calendarMonth - 1, 1)
+  const upcomingTasks = [...tasks]
+    .filter((task) =>
+      task.status === 'Pending' &&
+      task.due_date &&
+      task.due_date >= todayKey
     )
+    .sort((a, b) => a.due_date.localeCompare(b.due_date))
+    .slice(0, 4)
+
+  const previousMonth = () => {
+    setDisplayedMonth(new Date(calendarYear, calendarMonth - 1, 1))
     setSelectedDate(null)
   }
 
-  // Move to next month
   const nextMonth = () => {
-    setDisplayedMonth(
-      new Date(calendarYear, calendarMonth + 1, 1)
-    )
+    setDisplayedMonth(new Date(calendarYear, calendarMonth + 1, 1))
     setSelectedDate(null)
+  }
+
+  const navigationItems = [
+    { name: 'Dashboard', icon: '⌂' },
+    { name: 'My Tasks', icon: '▤' },
+    { name: 'Completed', icon: '✓' },
+    { name: 'Calendar', icon: '▦' }
+  ]
+
+  const handleNavigation = (view) => {
+    setActiveView(view)
+
+    if (view === 'Dashboard') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } else if (view === 'Calendar') {
+      document.getElementById('calendar-section')?.scrollIntoView({
+        behavior: 'smooth'
+      })
+    } else {
+      document.getElementById('tasks-section')?.scrollIntoView({
+        behavior: 'smooth'
+      })
+    }
   }
 
   return (
     <div className="app">
 
+      {/* Falling Lavender Flowers */}
+      {showFlowers && (
+        <div className="flower-shower">
+          {Array.from({ length: 20 }, (_, i) => (
+            <span
+              key={i}
+              className="falling-flower"
+              style={{
+                left: `${(i * 47) % 100}%`,
+                animationDelay: `${(i % 10) * 0.35}s`,
+                animationDuration: `${4 + (i % 4)}s`
+              }}
+            >
+              {i % 2 === 0 ? '✿' : '❀'}
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* Sidebar */}
       <aside className="sidebar">
-        <h2 className="logo">FlowMint</h2>
+        <div className="brand">
+          <div className="brand-icon">✿</div>
+          <h2>FlowMint</h2>
+        </div>
+
+        <p className="sidebar-label">WORKSPACE</p>
 
         <nav className="nav-links">
-          <p className="nav-item active">Dashboard</p>
-          <p className="nav-item">My Tasks</p>
-          <p className="nav-item">Completed</p>
-          <p className="nav-item">Calendar</p>
+          {navigationItems.map((item) => (
+            <button
+              key={item.name}
+              className={`nav-item ${
+                activeView === item.name ? 'active' : ''
+              }`}
+              onClick={() => handleNavigation(item.name)}
+            >
+              <span className="nav-icon">{item.icon}</span>
+              {item.name}
+            </button>
+          ))}
         </nav>
+
+        <div className="sidebar-bottom">
+          <div className="sidebar-note">
+            <span className="note-icon">✦</span>
+            <p>Small steps every day lead to big results.</p>
+          </div>
+          <p className="sidebar-footer">Made with care · FlowMint</p>
+        </div>
       </aside>
 
       {/* Main Content */}
       <main className="main-content">
 
+        {/* Welcome Banner - First thing on Dashboard */}
+        {activeView === 'Dashboard' && (
+          <section className="welcome-banner">
+            <div className="welcome-text">
+              <span className="welcome-tag">A LITTLE MOMENT OF JOY ✨</span>
+
+              <h2>
+                HELLO!
+                <br />
+                WELCOME BACK,
+              </h2>
+
+              <h3>{userName} ♡</h3>
+
+              <p>
+                Ready to make today wonderful? Let's plan, focus and
+                celebrate every little win.
+              </p>
+
+              <button
+                className="welcome-btn"
+                onClick={handleAddTask}
+              >
+                Plan my day →
+              </button>
+            </div>
+
+            <div className="welcome-decoration">
+              <div className="decoration-circle">
+                <span>✿</span>
+              </div>
+              <span className="decoration-star star-one">✦</span>
+              <span className="decoration-star star-two">✧</span>
+              <span className="decoration-dot"></span>
+            </div>
+          </section>
+        )}
+
         {/* Top Bar */}
         <header className="topbar">
-          <div>
-            <h1>My Dashboard</h1>
-            <p>Organize your day, one task at a time.</p>
+          <div className="page-heading">
+            <p className="eyebrow">YOUR PERSONAL WORKSPACE</p>
+            <h1>
+              {activeView === 'Dashboard'
+                ? 'My Dashboard'
+                : activeView}
+            </h1>
+            <p className="page-subtitle">
+              A little progress each day adds up to big results.
+            </p>
           </div>
 
-          <button
-            className="add-task-btn"
-            onClick={handleAddTask}
-          >
-            + Add Task
-          </button>
+          <div className="topbar-actions">
+            <div className="date-display">
+              <span>☼</span>
+              {today.toLocaleDateString('en-US', {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric'
+              })}
+            </div>
+
+            <button
+              className="add-task-btn"
+              onClick={handleAddTask}
+            >
+              <span>＋</span> Add Task
+            </button>
+          </div>
         </header>
 
         {/* Add / Edit Form */}
         {showForm && (
-          <section className="form-section">
-            <h2>
-              {editingTaskId !== null
-                ? 'Edit Task'
-                : 'Create a New Task'}
-            </h2>
+          <section className="form-section" id="task-form-section">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">TASK DETAILS</p>
+                <h2>
+                  {editingTaskId !== null
+                    ? 'Edit your task'
+                    : 'Create a new task'}
+                </h2>
+              </div>
+
+              <button
+                className="close-form-btn"
+                onClick={handleCancel}
+                type="button"
+              >
+                ✕
+              </button>
+            </div>
 
             <form onSubmit={handleSubmit}>
               <label>Task Title</label>
               <input
                 type="text"
                 name="title"
-                placeholder="Enter task title"
+                placeholder="What needs to get done?"
                 value={formData.title}
                 onChange={handleChange}
               />
@@ -300,35 +609,39 @@ function App() {
               <label>Description</label>
               <textarea
                 name="description"
-                placeholder="Enter task description"
+                placeholder="Add a few details..."
                 value={formData.description}
                 onChange={handleChange}
               />
 
-              <label>Due Date</label>
-              <input
-                type="date"
-                name="due_date"
-                value={formData.due_date}
-                onChange={handleChange}
-              />
+              <div className="form-row">
+                <div>
+                  <label>Due Date</label>
+                  <input
+                    type="date"
+                    name="due_date"
+                    value={formData.due_date}
+                    onChange={handleChange}
+                  />
+                </div>
 
-              <label>Priority</label>
-              <select
-                name="priority"
-                value={formData.priority}
-                onChange={handleChange}
-              >
-                <option value="Low">Low</option>
-                <option value="Medium">Medium</option>
-                <option value="High">High</option>
-              </select>
+                <div>
+                  <label>Priority</label>
+                  <select
+                    name="priority"
+                    value={formData.priority}
+                    onChange={handleChange}
+                  >
+                    <option value="Low">Low</option>
+                    <option value="Medium">Medium</option>
+                    <option value="High">High</option>
+                  </select>
+                </div>
+              </div>
 
               <div className="form-buttons">
                 <button type="submit" className="add-task-btn">
-                  {editingTaskId !== null
-                    ? 'Update Task'
-                    : 'Save Task'}
+                  {editingTaskId !== null ? 'Save Changes' : 'Create Task'}
                 </button>
 
                 <button
@@ -343,142 +656,118 @@ function App() {
           </section>
         )}
 
-        {/* Task Summary */}
-        <section className="summary">
-          <div className="summary-card">
-            <p>Total Tasks</p>
-            <h2>{tasks.length}</h2>
-          </div>
-
-          <div className="summary-card">
-            <p>Pending</p>
-            <h2>
-              {tasks.filter(
-                (task) => task.status === 'Pending'
-              ).length}
-            </h2>
-          </div>
-
-          <div className="summary-card">
-            <p>Completed</p>
-            <h2>
-              {tasks.filter(
-                (task) => task.status === 'Completed'
-              ).length}
-            </h2>
-          </div>
-        </section>
-
-        {/* Calendar View */}
-        <section className="calendar-section">
-
-          <div className="calendar-header">
-            <h2>Task Calendar</h2>
-
-            <div className="calendar-navigation">
-              <button
-                onClick={previousMonth}
-                className="calendar-nav-btn"
-              >
-                &#8592;
-              </button>
-
-              <h3>{monthName}</h3>
-
-              <button
-                onClick={nextMonth}
-                className="calendar-nav-btn"
-              >
-                &#8594;
-              </button>
-            </div>
-          </div>
-
-          {/* Calendar Weekdays */}
-          <div className="calendar-grid">
-            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(
-              (day) => (
-                <div className="calendar-weekday" key={day}>
-                  {day}
+        {/* Dashboard Statistics */}
+        {activeView === 'Dashboard' && (
+          <>
+            <section className="summary">
+              <div className="summary-card total-card">
+                <div className="stat-top">
+                  <span className="stat-icon">▤</span>
+                  <span className="stat-caption">ALL YOUR WORK</span>
                 </div>
-              )
-            )}
+                <p>Total Tasks</p>
+                <h2>{totalTasks}</h2>
+                <span className="stat-foot">Tasks in your workspace</span>
+              </div>
 
-            {/* Calendar Dates */}
-            {calendarDays.map((day, index) => {
-              if (day === null) {
-                return (
+              <div className="summary-card pending-card">
+                <div className="stat-top">
+                  <span className="stat-icon">◷</span>
+                  <span className="stat-caption">IN PROGRESS</span>
+                </div>
+                <p>Pending</p>
+                <h2>{pendingTasks}</h2>
+                <span className="stat-foot">Ready for your attention</span>
+              </div>
+
+              <div className="summary-card completed-card">
+                <div className="stat-top">
+                  <span className="stat-icon">✓</span>
+                  <span className="stat-caption">WELL DONE</span>
+                </div>
+                <p>Completed</p>
+                <h2>{completedTasks}</h2>
+                <span className="stat-foot">Tasks you've finished</span>
+              </div>
+            </section>
+
+            {/* Progress and Upcoming Tasks */}
+            <section className="dashboard-widgets">
+              <div className="widget progress-widget">
+                <div className="widget-heading">
+                  <div>
+                    <p className="eyebrow">YOUR ACHIEVEMENTS</p>
+                    <h2>Progress overview</h2>
+                  </div>
+                  <span className="widget-symbol">✧</span>
+                </div>
+
+                <div className="progress-content">
                   <div
-                    className="calendar-empty"
-                    key={`empty-${index}`}
-                  />
-                )
-              }
+                    className="progress-ring"
+                    style={{
+                      '--progress': `${completionPercentage}%`
+                    }}
+                  >
+                    <div className="progress-ring-inner">
+                      <strong>{completionPercentage}%</strong>
+                      <span>Complete</span>
+                    </div>
+                  </div>
 
-              const dateKey = formatDateKey(
-                calendarYear,
-                calendarMonth,
-                day
-              )
+                  <div className="progress-details">
+                    <p>
+                      <span className="legend-dot completed-dot"></span>
+                      Completed <strong>{completedTasks}</strong>
+                    </p>
+                    <p>
+                      <span className="legend-dot pending-dot"></span>
+                      Pending <strong>{pendingTasks}</strong>
+                    </p>
+                    <p className="progress-message">
+                      {totalTasks === 0
+                        ? 'Add your first task to begin!'
+                        : completionPercentage === 100
+                          ? 'Amazing! All tasks completed.'
+                          : 'Keep going. You are making progress!'}
+                    </p>
+                  </div>
+                </div>
+              </div>
 
-              const dayTasks = tasks.filter(
-                (task) => task.due_date === dateKey
-              )
+              <div className="widget upcoming-widget">
+                <div className="widget-heading">
+                  <div>
+                    <p className="eyebrow">STAY ON TRACK</p>
+                    <h2>Upcoming deadlines</h2>
+                  </div>
+                  <span className="widget-symbol">♡</span>
+                </div>
 
-              const isToday = dateKey === todayKey
-              const isSelected = dateKey === selectedDate
-
-              return (
-                <button
-                  key={dateKey}
-                  className={`calendar-day
-                    ${isToday ? 'today' : ''}
-                    ${isSelected ? 'selected-day' : ''}
-                    ${dayTasks.length > 0 ? 'has-tasks' : ''}
-                  `}
-                  onClick={() => setSelectedDate(dateKey)}
-                >
-                  <span>{day}</span>
-
-                  {dayTasks.length > 0 && (
-                    <span className="calendar-task-count">
-                      {dayTasks.length} task
-                      {dayTasks.length > 1 ? 's' : ''}
-                    </span>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-
-          {/* Selected Date Tasks */}
-          <div className="selected-date-section">
-            {selectedDate === null ? (
-              <p>Select a date to view its tasks.</p>
-            ) : (
-              <>
-                <h3>
-                  Tasks for {selectedDate}
-                </h3>
-
-                {selectedDateTasks.length === 0 ? (
-                  <p>No tasks scheduled for this date.</p>
+                {upcomingTasks.length === 0 ? (
+                  <p className="widget-empty">
+                    No upcoming deadlines. Enjoy the breathing room!
+                  </p>
                 ) : (
-                  <div className="calendar-task-list">
-                    {selectedDateTasks.map((task) => (
-                      <div
-                        className="calendar-task-item"
-                        key={task.id}
-                      >
-                        <div>
+                  <div className="upcoming-list">
+                    {upcomingTasks.map((task) => (
+                      <div className="upcoming-item" key={task.id}>
+                        <div className="upcoming-date">
+                          {new Date(
+                            `${task.due_date}T00:00:00`
+                          ).toLocaleDateString('en-US', {
+                            day: '2-digit',
+                            month: 'short'
+                          })}
+                        </div>
+
+                        <div className="upcoming-info">
                           <strong>{task.title}</strong>
-                          <p>
-                            {task.priority} Priority | {task.status}
-                          </p>
+                          <span>{task.priority} priority</span>
                         </div>
 
                         <button
-                          className="edit-btn"
+                          className="upcoming-edit"
                           onClick={() => handleEdit(task)}
                         >
                           Edit
@@ -487,126 +776,292 @@ function App() {
                     ))}
                   </div>
                 )}
-              </>
-            )}
-          </div>
+              </div>
+            </section>
+          </>
+        )}
 
-        </section>
+        {/* Calendar */}
+        {(activeView === 'Dashboard' || activeView === 'Calendar') && (
+          <section className="calendar-section" id="calendar-section">
+            <div className="section-heading">
+              <div>
+                <p className="eyebrow">PLAN AHEAD</p>
+                <h2>Task calendar</h2>
+              </div>
 
-        {/* Search, Filters and Sorting */}
-        <section className="filter-section">
-
-          <input
-            type="text"
-            className="search-input"
-            placeholder="Search tasks by title..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-          />
-
-          <select
-            className="filter-select"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-          >
-            <option value="All">All Statuses</option>
-            <option value="Pending">Pending</option>
-            <option value="Completed">Completed</option>
-          </select>
-
-          <select
-            className="filter-select"
-            value={priorityFilter}
-            onChange={(e) => setPriorityFilter(e.target.value)}
-          >
-            <option value="All">All Priorities</option>
-            <option value="Low">Low Priority</option>
-            <option value="Medium">Medium Priority</option>
-            <option value="High">High Priority</option>
-          </select>
-
-          <select
-            className="filter-select"
-            value={sortOption}
-            onChange={(e) => setSortOption(e.target.value)}
-          >
-            <option value="recent">Recently Added</option>
-            <option value="earliest">Due Date: Earliest First</option>
-            <option value="latest">Due Date: Latest First</option>
-            <option value="priority">Priority: High to Low</option>
-          </select>
-
-        </section>
-
-        {/* Task List */}
-        <section className="tasks-section">
-          <h2>My Tasks</h2>
-
-          {sortedTasks.length === 0 ? (
-            <p className="empty-message">
-              {tasks.length === 0
-                ? 'No tasks yet. Add your first task to get started!'
-                : 'No matching tasks found. Try changing your search or filters.'}
-            </p>
-          ) : (
-            <div className="task-list">
-              {sortedTasks.map((task) => (
-                <div
-                  className={`task-card ${
-                    task.status === 'Completed'
-                      ? 'completed-task'
-                      : ''
-                  }`}
-                  key={task.id}
+              <div className="calendar-navigation">
+                <button
+                  onClick={previousMonth}
+                  className="calendar-nav-btn"
                 >
-                  <div className="task-content">
-                    <h3>{task.title}</h3>
+                  ‹
+                </button>
 
-                    <p>
-                      {task.description || 'No description provided'}
-                    </p>
+                <h3>{monthName}</h3>
 
-                    <div className="task-details">
-                      <span>
-                        Due: {task.due_date || 'No due date'}
+                <button
+                  onClick={nextMonth}
+                  className="calendar-nav-btn"
+                >
+                  ›
+                </button>
+              </div>
+            </div>
+
+            <div className="calendar-grid">
+              {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(
+                (day) => (
+                  <div className="calendar-weekday" key={day}>
+                    {day}
+                  </div>
+                )
+              )}
+
+              {calendarDays.map((day, index) => {
+                if (day === null) {
+                  return (
+                    <div
+                      className="calendar-empty"
+                      key={`empty-${index}`}
+                    />
+                  )
+                }
+
+                const dateKey = formatDateKey(
+                  calendarYear,
+                  calendarMonth,
+                  day
+                )
+
+                const dayTasks = tasks.filter(
+                  (task) => task.due_date === dateKey
+                )
+
+                const isToday = dateKey === todayKey
+                const isSelected = dateKey === selectedDate
+
+                return (
+                  <button
+                    key={dateKey}
+                    className={`calendar-day
+                      ${isToday ? 'today' : ''}
+                      ${isSelected ? 'selected-day' : ''}
+                      ${dayTasks.length > 0 ? 'has-tasks' : ''}
+                    `}
+                    onClick={() => setSelectedDate(dateKey)}
+                  >
+                    <span>{day}</span>
+
+                    {dayTasks.length > 0 && (
+                      <span className="calendar-task-count">
+                        {dayTasks.length}
                       </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
 
-                      <span>Priority: {task.priority}</span>
-                      <span>Status: {task.status}</span>
+            <div className="selected-date-section">
+              {selectedDate === null ? (
+                <p>Select a date to see its scheduled tasks.</p>
+              ) : (
+                <>
+                  <h3>Tasks for {selectedDate}</h3>
+
+                  {selectedDateTasks.length === 0 ? (
+                    <p>No tasks scheduled for this date.</p>
+                  ) : (
+                    <div className="calendar-task-list">
+                      {selectedDateTasks.map((task) => (
+                        <div
+                          className="calendar-task-item"
+                          key={task.id}
+                        >
+                          <div>
+                            <strong>{task.title}</strong>
+                            <p>
+                              {task.priority} Priority · {task.status}
+                            </p>
+                          </div>
+
+                          <button
+                            className="edit-btn"
+                            onClick={() => handleEdit(task)}
+                          >
+                            Edit
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Search, Filters and Task List */}
+        {(activeView === 'Dashboard' ||
+          activeView === 'My Tasks' ||
+          activeView === 'Completed') && (
+          <section className="tasks-section" id="tasks-section">
+            <div className="section-heading task-section-heading">
+              <div>
+                <p className="eyebrow">YOUR TO-DO LIST</p>
+                <h2>
+                  {activeView === 'Completed'
+                    ? 'Completed tasks'
+                    : 'My tasks'}
+                </h2>
+              </div>
+
+              <span className="task-count-label">
+                {sortedTasks.length} tasks
+              </span>
+            </div>
+
+            <section className="filter-section">
+              <input
+                type="text"
+                className="search-input"
+                placeholder="⌕  Search tasks..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+
+              <select
+                className="filter-select"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              >
+                <option value="All">All Statuses</option>
+                <option value="Pending">Pending</option>
+                <option value="Completed">Completed</option>
+              </select>
+
+              <select
+                className="filter-select"
+                value={priorityFilter}
+                onChange={(e) => setPriorityFilter(e.target.value)}
+              >
+                <option value="All">All Priorities</option>
+                <option value="Low">Low Priority</option>
+                <option value="Medium">Medium Priority</option>
+                <option value="High">High Priority</option>
+              </select>
+
+              <select
+                className="filter-select"
+                value={sortOption}
+                onChange={(e) => setSortOption(e.target.value)}
+              >
+                <option value="recent">Recently Added</option>
+                <option value="earliest">Earliest Due Date</option>
+                <option value="latest">Latest Due Date</option>
+                <option value="priority">High Priority First</option>
+              </select>
+            </section>
+
+            {sortedTasks.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-illustration">✿</span>
+
+                <h3>
+                  {tasks.length === 0
+                    ? 'Your task list is waiting!'
+                    : 'No matching tasks found'}
+                </h3>
+
+                <p>
+                  {tasks.length === 0
+                    ? 'Add your first task and make today productive.'
+                    : 'Try changing your search or filter settings.'}
+                </p>
+
+                {tasks.length === 0 && (
+                  <button
+                    className="add-task-btn"
+                    onClick={handleAddTask}
+                  >
+                    ＋ Create your first task
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="task-list">
+                {sortedTasks.map((task) => (
+                  <div
+                    className={`task-card ${
+                      task.status === 'Completed'
+                        ? 'completed-task'
+                        : ''
+                    }`}
+                    key={task.id}
+                  >
+                    <div className="task-content">
+                      <div className="task-title-row">
+                        <h3>{task.title}</h3>
+
+                        <span
+                          className={`priority-badge ${
+                            task.priority.toLowerCase()
+                          }`}
+                        >
+                          {task.priority}
+                        </span>
+                      </div>
+
+                      <p>
+                        {task.description || 'No description provided'}
+                      </p>
+
+                      <div className="task-details">
+                        <span>▦ {task.due_date || 'No due date'}</span>
+                        <span>
+                          {task.status === 'Completed'
+                            ? '✓ Completed'
+                            : '◷ Pending'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="task-actions">
+                      <button
+                        className="complete-btn"
+                        onClick={() => handleToggleStatus(task.id)}
+                      >
+                        {task.status === 'Completed'
+                          ? 'Mark Pending'
+                          : 'Complete'}
+                      </button>
+
+                      <button
+                        className="edit-btn"
+                        onClick={() => handleEdit(task)}
+                      >
+                        Edit
+                      </button>
+
+                      <button
+                        className="delete-btn"
+                        onClick={() => handleDelete(task.id)}
+                      >
+                        Delete
+                      </button>
                     </div>
                   </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
-                  {/* Task Actions */}
-                  <div className="task-actions">
-                    <button
-                      className="complete-btn"
-                      onClick={() => handleToggleStatus(task.id)}
-                    >
-                      {task.status === 'Completed'
-                        ? 'Mark Pending'
-                        : 'Complete'}
-                    </button>
-
-                    <button
-                      className="edit-btn"
-                      onClick={() => handleEdit(task)}
-                    >
-                      Edit
-                    </button>
-
-                    <button
-                      className="delete-btn"
-                      onClick={() => handleDelete(task.id)}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
+        <footer className="main-footer">
+          <p>One task at a time. You've got this! ✿</p>
+          <span>FLOWMINT · YOUR SPACE TO BLOOM</span>
+        </footer>
       </main>
     </div>
   )
