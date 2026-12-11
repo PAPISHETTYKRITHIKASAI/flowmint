@@ -13,32 +13,117 @@ def home():
     return "Welcome to Flowmint API!"
 
 
-# API to create a new task
+# Create a new user profile
+@app.route("/users", methods=["POST"])
+def create_user():
+
+    data = request.get_json(silent=True) or {}
+
+    name = data.get("name", "").strip()
+
+    if not name:
+        return jsonify({"error": "Name is required"}), 400
+
+    connection = get_db_connection()
+
+    try:
+        connection.execute("BEGIN")
+
+        cursor = connection.execute(
+            "INSERT INTO users (name) VALUES (?)",
+            (name,)
+        )
+
+        user_id = cursor.lastrowid
+
+        user_count = connection.execute(
+            "SELECT COUNT(*) FROM users"
+        ).fetchone()[0]
+
+        if user_count == 1:
+            connection.execute(
+                "UPDATE tasks SET user_id = ? WHERE user_id IS NULL",
+                (user_id,)
+            )
+
+        connection.commit()
+
+        return jsonify({
+            "message": "Profile created successfully!",
+            "user_id": user_id,
+            "name": name
+        }), 201
+
+    except Exception:
+        connection.rollback()
+        return jsonify({"error": "Could not create profile"}), 500
+
+    finally:
+        connection.close()
+
+
+# Retrieve a user profile
+@app.route("/users/<int:user_id>", methods=["GET"])
+def get_user(user_id):
+
+    connection = get_db_connection()
+
+    user = connection.execute(
+        "SELECT id, name FROM users WHERE id = ?",
+        (user_id,)
+    ).fetchone()
+
+    connection.close()
+
+    if user is None:
+        return jsonify({"error": "User not found"}), 404
+
+    return jsonify(dict(user)), 200
+
+
+# Create a new task for a specific user
 @app.route("/tasks", methods=["POST"])
 def create_task():
 
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
 
+    user_id = data.get("user_id")
     title = data.get("title")
     description = data.get("description", "")
     due_date = data.get("due_date")
     priority = data.get("priority", "Medium")
+    category = data.get("category", "General")
 
-    if not title:
+    if not user_id:
+        return jsonify({"error": "User ID is required"}), 400
+
+    if not title or not title.strip():
         return jsonify({"error": "Task title is required"}), 400
 
     connection = get_db_connection()
 
+    user = connection.execute(
+        "SELECT id FROM users WHERE id = ?",
+        (user_id,)
+    ).fetchone()
+
+    if user is None:
+        connection.close()
+        return jsonify({"error": "User not found"}), 404
+
     cursor = connection.execute(
         """
-        INSERT INTO tasks (title, description, due_date, priority)
-        VALUES (?, ?, ?, ?)
+        INSERT INTO tasks
+        (title, description, due_date, priority, category, user_id)
+        VALUES (?, ?, ?, ?, ?, ?)
         """,
-        (title, description, due_date, priority)
+        (
+            title.strip(), description, due_date,
+            priority, category, user_id
+        )
     )
 
     connection.commit()
-
     task_id = cursor.lastrowid
     connection.close()
 
@@ -48,52 +133,72 @@ def create_task():
     }), 201
 
 
-# API to retrieve all tasks
+# Retrieve tasks belonging to a specific user
 @app.route("/tasks", methods=["GET"])
 def get_tasks():
 
+    user_id = request.args.get("user_id", type=int)
+
+    if not user_id:
+        return jsonify({"error": "User ID is required"}), 400
+
     connection = get_db_connection()
 
+    user = connection.execute(
+        "SELECT id FROM users WHERE id = ?",
+        (user_id,)
+    ).fetchone()
+
+    if user is None:
+        connection.close()
+        return jsonify({"error": "User not found"}), 404
+
     tasks = connection.execute(
-        "SELECT * FROM tasks ORDER BY created_at DESC"
+        """
+        SELECT * FROM tasks
+        WHERE user_id = ?
+        ORDER BY created_at DESC
+        """,
+        (user_id,)
     ).fetchall()
 
     connection.close()
 
-    task_list = []
-
-    for task in tasks:
-        task_list.append(dict(task))
-
-    return jsonify(task_list), 200
+    return jsonify([dict(task) for task in tasks]), 200
 
 
-# API to update an existing task
+# Update a task belonging to a specific user
 @app.route("/tasks/<int:task_id>", methods=["PUT"])
 def update_task(task_id):
 
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
+    user_id = data.get("user_id")
+
+    if not user_id:
+        return jsonify({"error": "User ID is required"}), 400
 
     connection = get_db_connection()
 
-    # Check whether the task exists
     task = connection.execute(
-        "SELECT * FROM tasks WHERE id = ?",
-        (task_id,)
+        """
+        SELECT * FROM tasks
+        WHERE id = ? AND user_id = ?
+        """,
+        (task_id, user_id)
     ).fetchone()
 
     if task is None:
         connection.close()
         return jsonify({"error": "Task not found"}), 404
 
-    # Keep existing values if fields are not provided
     title = data.get("title", task["title"])
     description = data.get("description", task["description"])
     due_date = data.get("due_date", task["due_date"])
     priority = data.get("priority", task["priority"])
     status = data.get("status", task["status"])
+    category = data.get("category", task["category"])
 
-    if not title:
+    if not title or not title.strip():
         connection.close()
         return jsonify({"error": "Task title is required"}), 400
 
@@ -101,10 +206,13 @@ def update_task(task_id):
         """
         UPDATE tasks
         SET title = ?, description = ?, due_date = ?,
-            priority = ?, status = ?
-        WHERE id = ?
+            priority = ?, status = ?, category = ?
+        WHERE id = ? AND user_id = ?
         """,
-        (title, description, due_date, priority, status, task_id)
+        (
+            title.strip(), description, due_date,
+            priority, status, category, task_id, user_id
+        )
     )
 
     connection.commit()
@@ -114,28 +222,38 @@ def update_task(task_id):
         "message": "Task updated successfully!",
         "task_id": task_id
     }), 200
-# API to delete a task
+
+
+# Delete a task belonging to a specific user
 @app.route("/tasks/<int:task_id>", methods=["DELETE"])
 def delete_task(task_id):
+
+    user_id = request.args.get("user_id", type=int)
+
+    if not user_id:
+        return jsonify({"error": "User ID is required"}), 400
 
     connection = get_db_connection()
 
     cursor = connection.execute(
-        "DELETE FROM tasks WHERE id = ?",
-        (task_id,)
+        """
+        DELETE FROM tasks
+        WHERE id = ? AND user_id = ?
+        """,
+        (task_id, user_id)
     )
 
     connection.commit()
     connection.close()
 
     if cursor.rowcount == 0:
-        return jsonify({
-            "error": "Task not found!"
-        }), 404
+        return jsonify({"error": "Task not found"}), 404
 
     return jsonify({
         "message": "Task deleted successfully!",
         "task_id": task_id
     }), 200
+
+
 if __name__ == "__main__":
     app.run(debug=True)

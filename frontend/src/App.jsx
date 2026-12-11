@@ -1,21 +1,38 @@
-
 import { useState, useEffect } from 'react'
 import './App.css'
 
 function App() {
   const [showForm, setShowForm] = useState(false)
 
-  // Save and retrieve the user's name
-  const [userName, setUserName] = useState(() => {
-  return localStorage.getItem('flowmintUserName_v2') || ''
-})
+  // Connect this browser to the existing profile.
+  const [userId] = useState(() => localStorage.getItem('flowmintUserId') || '1')
 
+  // Name displayed on the dashboard.
+  const [userName, setUserName] = useState('Sam')
   const [nameInput, setNameInput] = useState('')
 
-  // Tasks
+  // Tasks and confirmation messages.
   const [tasks, setTasks] = useState([])
+  const [toastMessage, setToastMessage] = useState('')
+  const [toastType, setToastType] = useState('success')
 
-  // Falling flowers for the first 10 seconds
+  const showToast = (message, type = 'success') => {
+    setToastType(type)
+    setToastMessage(message)
+  }
+
+  useEffect(() => {
+    localStorage.setItem('flowmintUserId', userId)
+  }, [userId])
+
+  useEffect(() => {
+    if (toastMessage) {
+      const timer = setTimeout(() => setToastMessage(''), 3000)
+      return () => clearTimeout(timer)
+    }
+  }, [toastMessage])
+
+  // Falling flowers for the first 10 seconds.
   const [showFlowers, setShowFlowers] = useState(true)
 
   useEffect(() => {
@@ -26,18 +43,18 @@ function App() {
     return () => clearTimeout(timer)
   }, [])
 
-  // Save the name whenever it changes
+  // Save the displayed name.
   useEffect(() => {
-  if (userName.trim()) {
-    localStorage.setItem('flowmintUserName_v2', userName.trim())
-  }
-}, [userName])
+    if (userName.trim()) {
+      localStorage.setItem('flowmintUserName_v2', userName.trim())
+    }
+  }, [userName])
 
-  // Fetch tasks from Flask backend
+  // Fetch only this user's tasks.
   useEffect(() => {
     const fetchTasks = async () => {
       try {
-        const response = await fetch('/tasks')
+        const response = await fetch(`/tasks?user_id=${userId}`)
 
         if (!response.ok) {
           throw new Error('Failed to fetch tasks')
@@ -47,17 +64,19 @@ function App() {
         setTasks(data)
       } catch (error) {
         console.error('Error fetching tasks:', error)
+        showToast('Could not load your tasks.', 'error')
       }
     }
 
     fetchTasks()
-  }, [])
+  }, [userId])
 
   const [editingTaskId, setEditingTaskId] = useState(null)
 
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('All')
   const [priorityFilter, setPriorityFilter] = useState('All')
+  const [categoryFilter, setCategoryFilter] = useState('All')
   const [sortOption, setSortOption] = useState('recent')
   const [activeView, setActiveView] = useState('Dashboard')
 
@@ -68,10 +87,11 @@ function App() {
     title: '',
     description: '',
     due_date: '',
-    priority: 'Medium'
+    priority: 'Medium',
+    category: 'General'
   })
 
-  // First-time welcome screen
+  // First-time welcome screen.
   if (!userName.trim()) {
     return (
       <div className="name-welcome-screen">
@@ -147,7 +167,8 @@ function App() {
       title: '',
       description: '',
       due_date: '',
-      priority: 'Medium'
+      priority: 'Medium',
+      category: 'General'
     })
 
     setEditingTaskId(null)
@@ -159,7 +180,8 @@ function App() {
       title: task.title,
       description: task.description,
       due_date: task.due_date || '',
-      priority: task.priority
+      priority: task.priority,
+      category: task.category || 'General'
     })
 
     setEditingTaskId(task.id)
@@ -173,11 +195,12 @@ function App() {
     }, 100)
   }
 
+  // Add or update a task.
   const handleSubmit = async (e) => {
     e.preventDefault()
 
     if (!formData.title.trim()) {
-      alert('Please enter a task title!')
+      showToast('Please enter a task title.', 'error')
       return
     }
 
@@ -199,6 +222,7 @@ function App() {
         },
         body: JSON.stringify({
           ...formData,
+          user_id: Number(userId),
           status: existingTask?.status || 'Pending'
         })
       })
@@ -207,7 +231,7 @@ function App() {
         throw new Error('Unable to save task')
       }
 
-      const tasksResponse = await fetch('/tasks')
+      const tasksResponse = await fetch(`/tasks?user_id=${userId}`)
 
       if (!tasksResponse.ok) {
         throw new Error('Unable to refresh tasks')
@@ -216,16 +240,17 @@ function App() {
       const updatedTasks = await tasksResponse.json()
       setTasks(updatedTasks)
 
+      const wasEditing = editingTaskId !== null
       handleCancel()
 
-      alert(
-        editingTaskId !== null
+      showToast(
+        wasEditing
           ? 'Task updated successfully!'
           : 'Task added successfully!'
       )
     } catch (error) {
       console.error('Error saving task:', error)
-      alert('Something went wrong while saving your task.')
+      showToast('Something went wrong while saving your task.', 'error')
     }
   }
 
@@ -234,13 +259,15 @@ function App() {
       title: '',
       description: '',
       due_date: '',
-      priority: 'Medium'
+      priority: 'Medium',
+      category: 'General'
     })
 
     setEditingTaskId(null)
     setShowForm(false)
   }
 
+  // Mark a task as completed or pending.
   const handleToggleStatus = async (taskId) => {
     const task = tasks.find((task) => task.id === taskId)
 
@@ -260,7 +287,9 @@ function App() {
           description: task.description,
           due_date: task.due_date,
           priority: task.priority,
-          status: updatedStatus
+          category: task.category || 'General',
+          status: updatedStatus,
+          user_id: Number(userId)
         })
       })
 
@@ -268,16 +297,27 @@ function App() {
         throw new Error('Failed to update task status')
       }
 
-      const tasksResponse = await fetch('/tasks')
-      const updatedTasks = await tasksResponse.json()
+      const tasksResponse = await fetch(`/tasks?user_id=${userId}`)
 
+      if (!tasksResponse.ok) {
+        throw new Error('Failed to refresh tasks')
+      }
+
+      const updatedTasks = await tasksResponse.json()
       setTasks(updatedTasks)
+
+      showToast(
+        updatedStatus === 'Completed'
+          ? 'Task marked as completed!'
+          : 'Task marked as pending!'
+      )
     } catch (error) {
       console.error('Error updating task:', error)
-      alert('Could not update task status.')
+      showToast('Could not update task status.', 'error')
     }
   }
 
+  // Delete a task.
   const handleDelete = async (taskId) => {
     const confirmDelete = window.confirm(
       'Are you sure you want to delete this task?'
@@ -286,21 +326,28 @@ function App() {
     if (!confirmDelete) return
 
     try {
-      const response = await fetch(`/tasks/${taskId}`, {
-        method: 'DELETE'
-      })
+      const response = await fetch(
+        `/tasks/${taskId}?user_id=${userId}`,
+        { method: 'DELETE' }
+      )
 
       if (!response.ok) {
         throw new Error('Failed to delete task')
       }
 
-      const tasksResponse = await fetch('/tasks')
-      const updatedTasks = await tasksResponse.json()
+      const tasksResponse = await fetch(`/tasks?user_id=${userId}`)
 
+      if (!tasksResponse.ok) {
+        throw new Error('Failed to refresh tasks')
+      }
+
+      const updatedTasks = await tasksResponse.json()
       setTasks(updatedTasks)
+
+      showToast('Task deleted successfully!')
     } catch (error) {
       console.error('Error deleting task:', error)
-      alert('Could not delete task.')
+      showToast('Could not delete task.', 'error')
     }
   }
 
@@ -329,6 +376,9 @@ function App() {
     const matchesPriority =
       priorityFilter === 'All' || task.priority === priorityFilter
 
+    const matchesCategory =
+      categoryFilter === 'All' || (task.category || 'General') === categoryFilter
+
     const matchesView =
       activeView === 'Completed'
         ? task.status === 'Completed'
@@ -337,6 +387,7 @@ function App() {
     return matchesSearch &&
       matchesStatus &&
       matchesPriority &&
+      matchesCategory &&
       matchesView
   })
 
@@ -346,8 +397,7 @@ function App() {
       if (!b.due_date) return -1
       return a.due_date.localeCompare(b.due_date)
     }
-
-    if (sortOption === 'latest') {
+        if (sortOption === 'latest') {
       if (!a.due_date) return 1
       if (!b.due_date) return -1
       return b.due_date.localeCompare(a.due_date)
@@ -503,7 +553,36 @@ function App() {
       {/* Main Content */}
       <main className="main-content">
 
-        {/* Welcome Banner - First thing on Dashboard */}
+        {/* In-app confirmation message */}
+        {toastMessage && (
+          <div
+            role="status"
+            aria-live="polite"
+            style={{
+              position: 'fixed',
+              top: '24px',
+              right: '24px',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              padding: '14px 20px',
+              borderRadius: '12px',
+              background: toastType === 'success' ? '#edf7ef' : '#fff0f0',
+              color: toastType === 'success' ? '#28633a' : '#a83232',
+              border: `1px solid ${
+                toastType === 'success' ? '#c9e8d0' : '#f0caca'
+              }`,
+              boxShadow: '0 8px 24px rgba(40, 30, 60, 0.12)',
+              fontWeight: 600
+            }}
+          >
+            <span>{toastType === 'success' ? '✓' : '!'}</span>
+            {toastMessage}
+          </div>
+        )}
+
+        {/* Welcome Banner */}
         {activeView === 'Dashboard' && (
           <section className="welcome-banner">
             <div className="welcome-text">
@@ -637,6 +716,21 @@ function App() {
                     <option value="High">High</option>
                   </select>
                 </div>
+
+                <div>
+                  <label>Category</label>
+                  <select
+                    name="category"
+                    value={formData.category}
+                    onChange={handleChange}
+                  >
+                    <option value="General">General</option>
+                    <option value="Work">Work</option>
+                    <option value="Study">Study</option>
+                    <option value="Personal">Personal</option>
+                    <option value="Health">Health</option>
+                  </select>
+                </div>
               </div>
 
               <div className="form-buttons">
@@ -656,6 +750,8 @@ function App() {
           </section>
         )}
 
+        {/* Dashboard Statistics */}
+   
         {/* Dashboard Statistics */}
         {activeView === 'Dashboard' && (
           <>
@@ -882,7 +978,7 @@ function App() {
                           <div>
                             <strong>{task.title}</strong>
                             <p>
-                              {task.priority} Priority · {task.status}
+                              {task.category || 'General'} · {task.priority} Priority · {task.status}
                             </p>
                           </div>
 
@@ -954,6 +1050,19 @@ function App() {
 
               <select
                 className="filter-select"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+              >
+                <option value="All">All Categories</option>
+                <option value="General">General</option>
+                <option value="Work">Work</option>
+                <option value="Study">Study</option>
+                <option value="Personal">Personal</option>
+                <option value="Health">Health</option>
+              </select>
+
+              <select
+                className="filter-select"
                 value={sortOption}
                 onChange={(e) => setSortOption(e.target.value)}
               >
@@ -1003,6 +1112,19 @@ function App() {
                     <div className="task-content">
                       <div className="task-title-row">
                         <h3>{task.title}</h3>
+
+                        <span
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '20px',
+                            background: '#f0eafa',
+                            color: '#65518a',
+                            fontSize: '12px',
+                            fontWeight: 600
+                          }}
+                        >
+                          {task.category || 'General'}
+                        </span>
 
                         <span
                           className={`priority-badge ${
