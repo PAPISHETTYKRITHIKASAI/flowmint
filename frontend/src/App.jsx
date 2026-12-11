@@ -1,15 +1,61 @@
+
 import { useState, useEffect } from 'react'
 import './App.css'
 
 function App() {
   const [showForm, setShowForm] = useState(false)
 
-  // Connect this browser to the existing profile.
-  const [userId] = useState(() => localStorage.getItem('flowmintUserId') || '1')
+  // Connect this browser to its saved profile.
+  const [userId, setUserId] = useState(() => {
+    const savedUserId = localStorage.getItem('flowmintUserId')
 
-  // Name displayed on the dashboard.
-  const [userName, setUserName] = useState('Sam')
+    if (savedUserId) {
+      return savedUserId
+    }
+
+    // Restore the existing profile for this previously used browser.
+    const savedName = localStorage.getItem('flowmintUserName_v2')
+
+    if (savedName) {
+      localStorage.setItem('flowmintUserId', '1')
+      return '1'
+    }
+
+    // A completely new browser has no profile yet.
+    return null
+  })
+
+  const [userName, setUserName] = useState(
+    () => localStorage.getItem('flowmintUserName_v2') || ''
+  )
+
   const [nameInput, setNameInput] = useState('')
+  const [profileError, setProfileError] = useState('')
+  const [isCreatingProfile, setIsCreatingProfile] = useState(false)
+
+  // Task form and editing.
+  const [editingTaskId, setEditingTaskId] = useState(null)
+
+  // Search, filters and sorting.
+  const [searchTerm, setSearchTerm] = useState('')
+  const [statusFilter, setStatusFilter] = useState('All')
+  const [priorityFilter, setPriorityFilter] = useState('All')
+  const [categoryFilter, setCategoryFilter] = useState('All')
+  const [sortOption, setSortOption] = useState('recent')
+  const [activeView, setActiveView] = useState('Dashboard')
+
+  // Calendar.
+  const [displayedMonth, setDisplayedMonth] = useState(new Date())
+  const [selectedDate, setSelectedDate] = useState(null)
+
+  // Task form fields.
+  const [formData, setFormData] = useState({
+    title: '',
+    description: '',
+    due_date: '',
+    priority: 'Medium',
+    category: 'General'
+  })
 
   // Tasks and confirmation messages.
   const [tasks, setTasks] = useState([])
@@ -22,7 +68,11 @@ function App() {
   }
 
   useEffect(() => {
-    localStorage.setItem('flowmintUserId', userId)
+    if (userId) {
+      localStorage.setItem('flowmintUserId', userId)
+    } else {
+      localStorage.removeItem('flowmintUserId')
+    }
   }, [userId])
 
   useEffect(() => {
@@ -52,6 +102,11 @@ function App() {
 
   // Fetch only this user's tasks.
   useEffect(() => {
+    if (!userId) {
+      setTasks([])
+      return
+    }
+
     const fetchTasks = async () => {
       try {
         const response = await fetch(`/tasks?user_id=${userId}`)
@@ -70,26 +125,6 @@ function App() {
 
     fetchTasks()
   }, [userId])
-
-  const [editingTaskId, setEditingTaskId] = useState(null)
-
-  const [searchTerm, setSearchTerm] = useState('')
-  const [statusFilter, setStatusFilter] = useState('All')
-  const [priorityFilter, setPriorityFilter] = useState('All')
-  const [categoryFilter, setCategoryFilter] = useState('All')
-  const [sortOption, setSortOption] = useState('recent')
-  const [activeView, setActiveView] = useState('Dashboard')
-
-  const [displayedMonth, setDisplayedMonth] = useState(new Date())
-  const [selectedDate, setSelectedDate] = useState(null)
-
-  const [formData, setFormData] = useState({
-    title: '',
-    description: '',
-    due_date: '',
-    priority: 'Medium',
-    category: 'General'
-  })
 
   // First-time welcome screen.
   if (!userName.trim()) {
@@ -122,11 +157,75 @@ function App() {
           <p>What should we call you?</p>
 
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault()
 
-              if (nameInput.trim()) {
-                setUserName(nameInput.trim())
+              const enteredName = nameInput.trim()
+
+              if (!enteredName) {
+                setProfileError('Please enter your name.')
+                return
+              }
+
+              if (isCreatingProfile) return
+
+              setIsCreatingProfile(true)
+              setProfileError('')
+
+              try {
+                const response = await fetch('/users', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json'
+                  },
+                  body: JSON.stringify({ name: enteredName })
+                })
+
+                const responseText = await response.text()
+
+                let data
+
+                try {
+                  data = JSON.parse(responseText)
+                } catch {
+                  throw new Error(
+                    'The server returned an invalid response. Please try again.'
+                  )
+                }
+
+                if (!response.ok) {
+                  throw new Error(
+                    data.error || 'Could not create your profile.'
+                  )
+                }
+
+                const newUserId = data.user_id
+
+                if (!newUserId) {
+                  throw new Error(
+                    'Profile ID was not returned by the server.'
+                  )
+                }
+
+                localStorage.setItem(
+                  'flowmintUserId',
+                  String(newUserId)
+                )
+
+                localStorage.setItem(
+                  'flowmintUserName_v2',
+                  enteredName
+                )
+
+                setUserId(String(newUserId))
+                setUserName(enteredName)
+
+              } catch (error) {
+                console.error('Profile creation error:', error)
+                setProfileError(error.message)
+
+              } finally {
+                setIsCreatingProfile(false)
               }
             }}
           >
@@ -134,13 +233,28 @@ function App() {
               type="text"
               placeholder="Enter your name..."
               value={nameInput}
-              onChange={(e) => setNameInput(e.target.value)}
+              onChange={(e) => {
+                setNameInput(e.target.value)
+                setProfileError('')
+              }}
               required
             />
 
-            <button type="submit" className="add-task-btn">
-              Let's get started →
+            <button
+              type="submit"
+              className="add-task-btn"
+              disabled={isCreatingProfile}
+            >
+              {isCreatingProfile
+                ? 'Creating your space...'
+                : "Let's get started →"}
             </button>
+
+            {profileError && (
+              <p style={{ color: '#a83232', marginTop: '12px' }}>
+                {profileError}
+              </p>
+            )}
           </form>
 
           <span className="name-welcome-footer">
@@ -377,7 +491,8 @@ function App() {
       priorityFilter === 'All' || task.priority === priorityFilter
 
     const matchesCategory =
-      categoryFilter === 'All' || (task.category || 'General') === categoryFilter
+      categoryFilter === 'All' ||
+      (task.category || 'General') === categoryFilter
 
     const matchesView =
       activeView === 'Completed'
@@ -397,7 +512,8 @@ function App() {
       if (!b.due_date) return -1
       return a.due_date.localeCompare(b.due_date)
     }
-        if (sortOption === 'latest') {
+
+    if (sortOption === 'latest') {
       if (!a.due_date) return 1
       if (!b.due_date) return -1
       return b.due_date.localeCompare(a.due_date)
@@ -750,8 +866,6 @@ function App() {
           </section>
         )}
 
-        {/* Dashboard Statistics */}
-   
         {/* Dashboard Statistics */}
         {activeView === 'Dashboard' && (
           <>

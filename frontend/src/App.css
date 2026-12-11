@@ -1289,3 +1289,113 @@
   margin-top: 22px;
   color: #946CB5;
 }
+
+/* =========================================
+   FLOWMINT - TYPOGRAPHY POLISH
+========================================= */
+
+/* General readability */
+.page-subtitle {
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.sidebar-label,
+.eyebrow {
+  font-size: 11px;
+}
+
+/* Sidebar */
+.nav-item {
+  font-size: 15px;
+}
+
+.sidebar-note p {
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.sidebar-footer {
+  font-size: 12px;
+}
+
+/* Dashboard statistics */
+.stat-caption {
+  font-size: 10px;
+}
+
+.summary-card p {
+  font-size: 14px;
+}
+
+.stat-foot {
+  font-size: 12px;
+}
+
+/* Dashboard widgets */
+.widget-heading h2 {
+  font-size: 19px;
+}
+
+.progress-details p {
+  font-size: 13px;
+}
+
+.widget-empty {
+  font-size: 14px;
+}
+
+/* Calendar */
+.calendar-weekday {
+  font-size: 13px;
+}
+
+.calendar-day {
+  font-size: 14px;
+}
+
+.calendar-task-count {
+  font-size: 10px;
+}
+
+/* Task cards */
+.task-title-row h3 {
+  font-size: 17px;
+}
+
+.task-content > p {
+  font-size: 14px;
+}
+
+.task-details {
+  font-size: 12px;
+}
+
+.priority-badge {
+  font-size: 11px;
+}
+
+/* Form */
+.form-section label {
+  font-size: 14px;
+}
+
+.form-section input,
+.form-section textarea,
+.form-section select {
+  font-size: 14px;
+}
+
+/* Search and filters */
+.search-input,
+.filter-select {
+  font-size: 14px;
+}
+
+/* Buttons */
+.edit-btn,
+.complete-btn,
+.delete-btn,
+.upcoming-edit {
+  font-size: 13px;
+}

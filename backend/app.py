@@ -14,21 +14,22 @@ def home():
 
 
 # Create a new user profile
+
+# Create a new user profile
 @app.route("/users", methods=["POST"])
 def create_user():
 
     data = request.get_json(silent=True) or {}
 
-    name = data.get("name", "").strip()
+    name = data.get("name", "")
 
-    if not name:
+    if not isinstance(name, str) or not name.strip():
         return jsonify({"error": "Name is required"}), 400
 
+    name = name.strip()
     connection = get_db_connection()
 
     try:
-        connection.execute("BEGIN")
-
         cursor = connection.execute(
             "INSERT INTO users (name) VALUES (?)",
             (name,)
@@ -54,12 +55,17 @@ def create_user():
             "name": name
         }), 201
 
-    except Exception:
+    except Exception as error:
         connection.rollback()
-        return jsonify({"error": "Could not create profile"}), 500
+        print("PROFILE CREATION ERROR:", repr(error))
+
+        return jsonify({
+            "error": str(error)
+        }), 500
 
     finally:
         connection.close()
+
 
 
 # Retrieve a user profile
