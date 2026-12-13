@@ -1,8 +1,26 @@
 
 from flask import Flask, request, jsonify
-from database import initialize_database, get_db_connection
+from flask_cors import CORS
+
+from database import (
+    initialize_database,
+    get_db_connection,
+    USE_POSTGRES
+)
 
 app = Flask(__name__)
+
+# Allow the deployed FlowMint frontend to access the backend.
+CORS(
+    app,
+    resources={
+        r"/*": {
+            "origins": ["https://flowmint-frontend.onrender.com"]
+        }
+    },
+    allow_headers=["Content-Type"],
+    methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"]
+)
 
 # Initialize database
 initialize_database()
@@ -14,13 +32,10 @@ def home():
 
 
 # Create a new user profile
-
-# Create a new user profile
 @app.route("/users", methods=["POST"])
 def create_user():
 
     data = request.get_json(silent=True) or {}
-
     name = data.get("name", "")
 
     if not isinstance(name, str) or not name.strip():
@@ -30,16 +45,27 @@ def create_user():
     connection = get_db_connection()
 
     try:
-        cursor = connection.execute(
-            "INSERT INTO users (name) VALUES (?)",
-            (name,)
-        )
+        if USE_POSTGRES:
+            cursor = connection.execute(
+                """
+                INSERT INTO users (name)
+                VALUES (?)
+                RETURNING id
+                """,
+                (name,)
+            )
+            user_id = cursor.fetchone()["id"]
 
-        user_id = cursor.lastrowid
+        else:
+            cursor = connection.execute(
+                "INSERT INTO users (name) VALUES (?)",
+                (name,)
+            )
+            user_id = cursor.lastrowid
 
         user_count = connection.execute(
-            "SELECT COUNT(*) FROM users"
-        ).fetchone()[0]
+            "SELECT COUNT(*) AS total FROM users"
+        ).fetchone()["total"]
 
         if user_count == 1:
             connection.execute(
@@ -67,24 +93,25 @@ def create_user():
         connection.close()
 
 
-
 # Retrieve a user profile
 @app.route("/users/<int:user_id>", methods=["GET"])
 def get_user(user_id):
 
     connection = get_db_connection()
 
-    user = connection.execute(
-        "SELECT id, name FROM users WHERE id = ?",
-        (user_id,)
-    ).fetchone()
+    try:
+        user = connection.execute(
+            "SELECT id, name FROM users WHERE id = ?",
+            (user_id,)
+        ).fetchone()
 
-    connection.close()
+        if user is None:
+            return jsonify({"error": "User not found"}), 404
 
-    if user is None:
-        return jsonify({"error": "User not found"}), 404
+        return jsonify(dict(user)), 200
 
-    return jsonify(dict(user)), 200
+    finally:
+        connection.close()
 
 
 # Create a new task for a specific user
@@ -103,40 +130,58 @@ def create_task():
     if not user_id:
         return jsonify({"error": "User ID is required"}), 400
 
-    if not title or not title.strip():
+    if not isinstance(title, str) or not title.strip():
         return jsonify({"error": "Task title is required"}), 400
 
     connection = get_db_connection()
 
-    user = connection.execute(
-        "SELECT id FROM users WHERE id = ?",
-        (user_id,)
-    ).fetchone()
+    try:
+        user = connection.execute(
+            "SELECT id FROM users WHERE id = ?",
+            (user_id,)
+        ).fetchone()
 
-    if user is None:
+        if user is None:
+            return jsonify({"error": "User not found"}), 404
+
+        if USE_POSTGRES:
+            cursor = connection.execute(
+                """
+                INSERT INTO tasks
+                (title, description, due_date, priority, category, user_id)
+                VALUES (?, ?, ?, ?, ?, ?)
+                RETURNING id
+                """,
+                (
+                    title.strip(), description, due_date,
+                    priority, category, user_id
+                )
+            )
+            task_id = cursor.fetchone()["id"]
+
+        else:
+            cursor = connection.execute(
+                """
+                INSERT INTO tasks
+                (title, description, due_date, priority, category, user_id)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    title.strip(), description, due_date,
+                    priority, category, user_id
+                )
+            )
+            task_id = cursor.lastrowid
+
+        connection.commit()
+
+        return jsonify({
+            "message": "Task created successfully!",
+            "task_id": task_id
+        }), 201
+
+    finally:
         connection.close()
-        return jsonify({"error": "User not found"}), 404
-
-    cursor = connection.execute(
-        """
-        INSERT INTO tasks
-        (title, description, due_date, priority, category, user_id)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        (
-            title.strip(), description, due_date,
-            priority, category, user_id
-        )
-    )
-
-    connection.commit()
-    task_id = cursor.lastrowid
-    connection.close()
-
-    return jsonify({
-        "message": "Task created successfully!",
-        "task_id": task_id
-    }), 201
 
 
 # Retrieve tasks belonging to a specific user
@@ -150,27 +195,28 @@ def get_tasks():
 
     connection = get_db_connection()
 
-    user = connection.execute(
-        "SELECT id FROM users WHERE id = ?",
-        (user_id,)
-    ).fetchone()
+    try:
+        user = connection.execute(
+            "SELECT id FROM users WHERE id = ?",
+            (user_id,)
+        ).fetchone()
 
-    if user is None:
+        if user is None:
+            return jsonify({"error": "User not found"}), 404
+
+        tasks = connection.execute(
+            """
+            SELECT * FROM tasks
+            WHERE user_id = ?
+            ORDER BY created_at DESC
+            """,
+            (user_id,)
+        ).fetchall()
+
+        return jsonify([dict(task) for task in tasks]), 200
+
+    finally:
         connection.close()
-        return jsonify({"error": "User not found"}), 404
-
-    tasks = connection.execute(
-        """
-        SELECT * FROM tasks
-        WHERE user_id = ?
-        ORDER BY created_at DESC
-        """,
-        (user_id,)
-    ).fetchall()
-
-    connection.close()
-
-    return jsonify([dict(task) for task in tasks]), 200
 
 
 # Update a task belonging to a specific user
@@ -185,49 +231,50 @@ def update_task(task_id):
 
     connection = get_db_connection()
 
-    task = connection.execute(
-        """
-        SELECT * FROM tasks
-        WHERE id = ? AND user_id = ?
-        """,
-        (task_id, user_id)
-    ).fetchone()
+    try:
+        task = connection.execute(
+            """
+            SELECT * FROM tasks
+            WHERE id = ? AND user_id = ?
+            """,
+            (task_id, user_id)
+        ).fetchone()
 
-    if task is None:
-        connection.close()
-        return jsonify({"error": "Task not found"}), 404
+        if task is None:
+            return jsonify({"error": "Task not found"}), 404
 
-    title = data.get("title", task["title"])
-    description = data.get("description", task["description"])
-    due_date = data.get("due_date", task["due_date"])
-    priority = data.get("priority", task["priority"])
-    status = data.get("status", task["status"])
-    category = data.get("category", task["category"])
+        title = data.get("title", task["title"])
+        description = data.get("description", task["description"])
+        due_date = data.get("due_date", task["due_date"])
+        priority = data.get("priority", task["priority"])
+        status = data.get("status", task["status"])
+        category = data.get("category", task["category"])
 
-    if not title or not title.strip():
-        connection.close()
-        return jsonify({"error": "Task title is required"}), 400
+        if not isinstance(title, str) or not title.strip():
+            return jsonify({"error": "Task title is required"}), 400
 
-    connection.execute(
-        """
-        UPDATE tasks
-        SET title = ?, description = ?, due_date = ?,
-            priority = ?, status = ?, category = ?
-        WHERE id = ? AND user_id = ?
-        """,
-        (
-            title.strip(), description, due_date,
-            priority, status, category, task_id, user_id
+        connection.execute(
+            """
+            UPDATE tasks
+            SET title = ?, description = ?, due_date = ?,
+                priority = ?, status = ?, category = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (
+                title.strip(), description, due_date,
+                priority, status, category, task_id, user_id
+            )
         )
-    )
 
-    connection.commit()
-    connection.close()
+        connection.commit()
 
-    return jsonify({
-        "message": "Task updated successfully!",
-        "task_id": task_id
-    }), 200
+        return jsonify({
+            "message": "Task updated successfully!",
+            "task_id": task_id
+        }), 200
+
+    finally:
+        connection.close()
 
 
 # Delete a task belonging to a specific user
@@ -241,24 +288,27 @@ def delete_task(task_id):
 
     connection = get_db_connection()
 
-    cursor = connection.execute(
-        """
-        DELETE FROM tasks
-        WHERE id = ? AND user_id = ?
-        """,
-        (task_id, user_id)
-    )
+    try:
+        cursor = connection.execute(
+            """
+            DELETE FROM tasks
+            WHERE id = ? AND user_id = ?
+            """,
+            (task_id, user_id)
+        )
 
-    connection.commit()
-    connection.close()
+        connection.commit()
 
-    if cursor.rowcount == 0:
-        return jsonify({"error": "Task not found"}), 404
+        if cursor.rowcount == 0:
+            return jsonify({"error": "Task not found"}), 404
 
-    return jsonify({
-        "message": "Task deleted successfully!",
-        "task_id": task_id
-    }), 200
+        return jsonify({
+            "message": "Task deleted successfully!",
+            "task_id": task_id
+        }), 200
+
+    finally:
+        connection.close()
 
 
 if __name__ == "__main__":
