@@ -1,6 +1,7 @@
 
 import { useState, useEffect } from 'react'
 import './App.css'
+const API_BASE_URL = 'https://flowmint-i8f6.onrender.com'
 
 function App() {
   const [showForm, setShowForm] = useState(false)
@@ -109,7 +110,7 @@ function App() {
 
     const fetchTasks = async () => {
       try {
-        const response = await fetch(`/tasks?user_id=${userId}`)
+        const response = await fetch(`${API_BASE_URL}/tasks?user_id=${userId}`)
 
         if (!response.ok) {
           throw new Error('Failed to fetch tasks')
@@ -173,7 +174,7 @@ function App() {
               setProfileError('')
 
               try {
-                const response = await fetch('/users', {
+                const response = await fetch(`${API_BASE_URL}/users`, {
                   method: 'POST',
                   headers: {
                     'Content-Type': 'application/json'
@@ -324,8 +325,8 @@ function App() {
       )
 
       const url = editingTaskId !== null
-        ? `/tasks/${editingTaskId}`
-        : '/tasks'
+        ? `${API_BASE_URL}/tasks/${editingTaskId}`
+        : `${API_BASE_URL}/tasks`
 
       const method = editingTaskId !== null ? 'PUT' : 'POST'
 
@@ -345,7 +346,9 @@ function App() {
         throw new Error('Unable to save task')
       }
 
-      const tasksResponse = await fetch(`/tasks?user_id=${userId}`)
+      const tasksResponse = await fetch(
+        `${API_BASE_URL}/tasks?user_id=${userId}`
+      )
 
       if (!tasksResponse.ok) {
         throw new Error('Unable to refresh tasks')
@@ -391,7 +394,7 @@ function App() {
       task.status === 'Completed' ? 'Pending' : 'Completed'
 
     try {
-      const response = await fetch(`/tasks/${taskId}`, {
+      const response = await fetch(`${API_BASE_URL}/tasks/${taskId}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json'
@@ -411,7 +414,9 @@ function App() {
         throw new Error('Failed to update task status')
       }
 
-      const tasksResponse = await fetch(`/tasks?user_id=${userId}`)
+      const tasksResponse = await fetch(
+        `${API_BASE_URL}/tasks?user_id=${userId}`
+      )
 
       if (!tasksResponse.ok) {
         throw new Error('Failed to refresh tasks')
@@ -441,7 +446,7 @@ function App() {
 
     try {
       const response = await fetch(
-        `/tasks/${taskId}?user_id=${userId}`,
+        `${API_BASE_URL}/tasks/${taskId}?user_id=${userId}`,
         { method: 'DELETE' }
       )
 
@@ -449,7 +454,9 @@ function App() {
         throw new Error('Failed to delete task')
       }
 
-      const tasksResponse = await fetch(`/tasks?user_id=${userId}`)
+      const tasksResponse = await fetch(
+        `${API_BASE_URL}/tasks?user_id=${userId}`
+      )
 
       if (!tasksResponse.ok) {
         throw new Error('Failed to refresh tasks')
